@@ -10,6 +10,8 @@ entryPoints:
   tailnet:
     address: ":443"
     http:
+      # host.yaml → traefik.middlewares : appliqués à toutes les routes de ce point d'entrée
+      middlewares: {{ env `TRAEFIK_ENTRYPOINT_MIDDLEWARES` }}
       tls:
         certResolver: cf
         domains:
@@ -20,6 +22,8 @@ entryPoints:
     address: ":8080"
     forwardedHeaders:
       trustedIPs: ["172.16.0.0/12", "10.0.0.0/8"]
+    http:
+      middlewares: {{ env `TRAEFIK_ENTRYPOINT_MIDDLEWARES` }}
 
 providers:
   docker:

@@ -41,6 +41,7 @@ Tout ce qui est écrit ici est **la** façon de faire. Si un skill ou un projet 
 ## Traefik
 
 - Entrypoints : `tailnet` (`<tailscale_ip>:443`, TLS), `tailnet-http` (`<tailscale_ip>:80`, redirection), `tunnel` (`:8080`, HTTP, **non publié** — joignable uniquement par cloudflared dans `traefik-net`). Hôtes en `public_ingress: direct` (VPS) : `web` (`:80`) et `websecure` (`:443`).
+- Middlewares d'entrée : `host.yaml → traefik.middlewares` (ex. `[portier@file]`) les pose sur `tailnet`, `tunnel` et `websecure`, donc sur **toutes** les routes, labels ou fichiers, présentes et futures. Sert à mettre une authentification « forward-auth » (portier) devant tout l'hôte ; le middleware lui-même se définit dans `<config>/stack/traefik/dynamic/`. Changer la liste = `infra stack up traefik`. Un middleware de la liste qui n'existe pas (fichier absent, typo) fait tomber toutes les routes : le définir **avant** de l'ajouter.
 - Certificats : resolver `cf` = ACME DNS-01 Cloudflare, wildcard `*.<private_zone>` demandé une fois.
 - Labels (tool `traefik_labels`, jamais écrits dans les repos projets) :
   - routeur `<projet>-private` : `Host(\`<domain>.<private_zone>\`)`, entrypoint `tailnet`, tls

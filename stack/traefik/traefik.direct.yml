@@ -10,6 +10,8 @@ entryPoints:
   tailnet:
     address: ":443"
     http:
+      # host.yaml → traefik.middlewares : appliqués à toutes les routes de ce point d'entrée
+      middlewares: {{ env `TRAEFIK_ENTRYPOINT_MIDDLEWARES` }}
       tls:
         certResolver: cf
         domains:
@@ -25,6 +27,7 @@ entryPoints:
   websecure:
     address: ":8443"
     http:
+      middlewares: {{ env `TRAEFIK_ENTRYPOINT_MIDDLEWARES` }}
       tls:
         certResolver: cf
 

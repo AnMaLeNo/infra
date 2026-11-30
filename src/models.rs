@@ -35,6 +35,18 @@ impl Default for Llm {
 
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
+/// Réglages du Traefik de l'hôte.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Traefik {
+    /// Middlewares posés sur les points d'entrée qui servent les apps (`tailnet`, `tunnel`, `websecure`) : toute
+    /// route, présente ou future, y passe sans label. Ex. `[portier@file]`, une authentification « forward-auth »
+    /// définie dans <config>/stack/traefik/dynamic/.
+    pub middlewares: Vec<String>,
+}
+
+pub static MIDDLEWARE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9_-]+(@[a-z]+)?$").unwrap());
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Exception {
     pub name: String,
@@ -59,6 +71,8 @@ pub struct Host {
     pub cloudflare: Cloudflare,
     #[serde(default)]
     pub llm: Llm,
+    #[serde(default)]
+    pub traefik: Traefik,
     #[serde(default = "d_stacks")]
     pub stacks: Vec<String>,
     #[serde(default)]
@@ -100,6 +114,9 @@ impl Host {
         }
         if !EFFORTS.contains(&self.llm.effort.as_str()) {
             bail!("llm.effort doit être low|medium|high|xhigh|max (reçu {:?})", self.llm.effort);
+        }
+        if let Some(m) = self.traefik.middlewares.iter().find(|m| !MIDDLEWARE_RE.is_match(m)) {
+            bail!("traefik.middlewares : nom de middleware invalide {m:?} (attendu `nom` ou `nom@fournisseur`)");
         }
         Ok(())
     }
