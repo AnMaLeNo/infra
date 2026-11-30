@@ -13,6 +13,8 @@ cloudflare:
 llm:                                     # claude -p, pour tous les runs (modifiable dans le front, ⚙)
   model: sonnet                          # alias (sonnet, opus, haiku) ou nom complet
   effort: high                           # low | medium | high | xhigh | max
+traefik:
+  middlewares: []                        # posés sur tous les points d'entrée des apps, ex. [portier@file] (forward-auth défini dans stack/traefik/dynamic/)
 stacks: [traefik, cloudflared, ui]
 exceptions:                              # ce qui ne tourne pas en Docker, et pourquoi
   - name: infra-runner

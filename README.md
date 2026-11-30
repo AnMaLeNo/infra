@@ -47,6 +47,8 @@ Trois catégories de conteneurs sur un hôte : l'**infra** de l'outil (`stack/` 
 
 `previews: private|public` ajoute `https://pr-<N>.<domain>.<zone>` par pull request.
 
+**Une authentification devant tout l'hôte** : `host.yaml → traefik.middlewares: [portier@file]` pose un middleware sur tous les points d'entrée des apps (`tailnet`, `tunnel`, `websecure`), donc devant chaque route, présente ou future, sans label à écrire. Sur le Pi, c'est [portier](https://github.com/AnMaLeNo/portier) (connexion Google, invitations, apps ouvertes ou protégées réglées dans son portail), déployé comme un projet du registre ; le middleware est défini dans `<config>/stack/traefik/dynamic/portier.yml`. Voir `docs/conventions.md` (Traefik).
+
 Un mode = un skill (`skills/expose/<mode>/SKILL.md`). Un type de service = un skill (`skills/service/<type>/SKILL.md`). Le repo de config peut en ajouter ou en remplacer dans `skills/` (même chemin relatif).
 
 ## `registry.yaml` (repo de config)

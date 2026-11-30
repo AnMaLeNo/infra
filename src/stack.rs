@@ -80,6 +80,8 @@ pub fn stack_env(name: &str) -> Result<IndexMap<String, String>> {
         ("CF_API_TOKEN".into(), get("CF_API_TOKEN")),
         ("TUNNEL_ID".into(), h.cloudflare.tunnel_id.clone()),
         ("TRAEFIK_NET_GATEWAY".into(), network_gateway()?),
+        // liste YAML en flux (`["portier@file"]`), rendue telle quelle dans les points d'entrée de traefik.yml
+        ("TRAEFIK_ENTRYPOINT_MIDDLEWARES".into(), serde_json::to_string(&h.traefik.middlewares)?),
         ("INFRA_VERSION".into(), std::env::var("INFRA_VERSION").unwrap_or_else(|_| VERSION.to_string())),
         // l'UI écrit registry.yaml et runs/queue : même identité que le runner, sinon les fichiers
         // créés par root dans le conteneur sont illisibles/insupprimables pour ai-infra
