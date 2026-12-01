@@ -30,6 +30,10 @@ entryPoints:
       middlewares: {{ env `TRAEFIK_ENTRYPOINT_MIDDLEWARES` }}
       tls:
         certResolver: cf
+  lookout:
+    # API de Traefik en lecture, pour lookout : publiée sur 127.0.0.1 seulement, sans les middlewares d'entrée
+    # (portier ne doit pas la fermer). Le routeur et son mot de passe : dynamic/lookout.yml.
+    address: ":8099"
 
 providers:
   docker:
