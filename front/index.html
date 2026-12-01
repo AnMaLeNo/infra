@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>infra</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="haut">
+  <div>
+    <h1>infra <span id="machine"></span></h1>
+    <p class="doux" id="lu"></p>
+  </div>
+  <div class="droite">
+    <span class="doux" id="moi"></span>
+    <button type="button" id="relire">Relire</button>
+  </div>
+</header>
+<main id="page" aria-live="polite"><p class="doux">Lecture de la machine…</p></main>
+<dialog id="reglage" aria-labelledby="reglage-titre"></dialog>
+<script src="app.js"></script>
+</body>
+</html>

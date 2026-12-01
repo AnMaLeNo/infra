@@ -1,1 +1,0 @@
-Une clé publique SSH par agent : `<nom>.pub`, et au besoin `<nom>.yaml` avec `sudo: none | limited | full` (défaut `limited`). `infra agents sync` crée les comptes et régénère les `authorized_keys` et sudoers. Voir `tool/skills/agent-account/SKILL.md`.
