@@ -1,0 +1,14 @@
+# Service utilisateur : le front d'infra.
+#   cp deploy/infra.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now infra
+[Unit]
+Description=infra : ce qui tourne en production sur cette machine, et qui peut y entrer
+
+[Service]
+Environment=INFRA_REGLAGES=%h/prod/infra/data/infra.toml
+ExecStart=%h/prod/infra/repo/target/release/infra serve
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

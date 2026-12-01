@@ -1,97 +1,121 @@
 # infra
 
-Outil générique pour déployer des projets GitHub sur **un** serveur (Raspberry Pi, VPS…) de façon déclarative, reproductible et pilotée par un LLM.
+Ce qui tourne en production sur une machine, et qui peut y entrer : une page.
 
-> **Tu es un LLM (Claude Code) lancé par le runner ?** Lis dans l'ordre : ce README, `docs/conventions.md`, puis uniquement les `SKILL.md` que le runner t'a indiqués. Ne devine jamais : si une information manque, lis `host.yaml` / `registry.yaml` ou lance `infra status`.
-
-## Idée
-
-- Un **repo de config privé** (ex. `infra-raspberry-pi`) décrit *l'état voulu* du serveur : `host.yaml` (le serveur), `registry.yaml` (les projets : repo GitHub + comment les exposer), `secrets/` (chiffrés sops+age), `skills/` (skills custom). Il embarque cet outil comme sous-module `tool/` épinglé sur une version.
-- **C'est un LLM qui déploie, quand on le lui demande.** Modifier `registry.yaml` (front ou git) ne déclenche rien ; le bouton **Lancer Claude** d'un projet (ou `infra enqueue <P>`) met une demande dans la file, et le runner lance `claude -p` avec l'objectif (l'entrée du projet), les skills correspondants (but + état cible + conventions, pas des procédures) et un serveur **MCP** de petits tools atomiques. Claude choisit le chemin, lit le repo du projet, écrit ce qui manque, lance `docker compose`, vérifie. Il n'y a volontairement **pas** de commande « déploie tout » déterministe : un projet sans Dockerfile, un cas tordu, une erreur de build sont des situations normales que l'agent gère.
-- Les tools MCP (`infra mcp`) sont des raccourcis fiables pour les gestes répétitifs qu'on ne veut pas voir réinventés : synchroniser un repo au bon endroit, générer l'override compose (ports neutralisés, labels Traefik, réseau), déchiffrer un `.env`, créer un enregistrement DNS, lire l'état. Chacun fait **une** chose et échoue clairement quand il ne s'applique pas ; l'agent fait alors autrement, à la main. On en ajoute au fil de l'usage, à partir de ce que les runs ont dû faire manuellement.
-- Chaque serveur a son propre clone. L'outil ne gère **que** le serveur où il tourne.
+infra ne déploie rien et ne note rien. Il montre ce que [lookout](https://github.com/AnMaLeNo/lookout) lit de
+la machine (les apps, ce qui les fait tourner, leurs adresses, les écarts), et il passe à
+[portier](https://github.com/AnMaLeNo/portier) les ordres d'accès de la personne connectée (ouvrir une adresse à
+tous, la protéger, inviter quelqu'un).
 
 ```
-registry.yaml modifié (UI web ou git)  →  rien ne se passe
-        │
-        ▼  bouton « Lancer Claude » (ou `infra enqueue <P>`)
- runner (infra watch) : prend la demande, un projet à la fois, choisit les skills
-        │   skills/service/<service>, skills/expose/<expose>, skills/previews…
-        ▼
- claude -p  « amène le projet X à l'état voulu »  + SKILL.md  + MCP `infra`
-        │   → constate l'état réel, fait le nécessaire (tools MCP, docker compose, git, PR si besoin), vérifie
-        ▼
- Traefik route  https://<domain>.<private_zone>  (Tailscale)   et/ou
-                https://<domain>.<public_zone>   (Cloudflare Tunnel → Traefik)
+            la page d'infra
+              │         │
+   ce qui tourne       qui peut entrer
+              │         │
+          lookout     portier        deux briques sans interface, chacune avec son API sur un socket Unix
+              │
+   Traefik, les ports, systemd, Docker, les clones git
 ```
 
-## Reprendre la session d'un run
+Mettre une app en production n'est pas son affaire : une session Claude le fait, en suivant les règles de la
+machine (tout ce qui est servi passe par le proxy, tout ce qui est en production a son dossier sous une racine).
+lookout dit ensuite ce qui est réellement là.
 
-Dans **Historique**, un run a un bouton **Continuer cette session dans VS Code** : il ouvre `https://editor.<private_zone>` (VS Code de Microsoft en version web, `code serve-web`, sous `ai-infra`, service `infra-editor`, **privé** : tailnet uniquement) directement sur la session Claude de ce run. Les runs nomment leur session (`<projet> · jj/mm hh:mm`) et enregistrent son id ; le bouton le dépose dans `runs/.editor-open`, que lit une petite extension (`infra/editor_ext/`) installée avec l'extension Claude Code, qui utilise le token Claude de l'hôte et est réglée pour lister les sessions des runs. Première visite avec `?tkn=<token>` (token dans `~ai-infra/.config/infra-editor/token`), un cookie suffit ensuite. L'éditeur est un shell complet sous `ai-infra`.
+> **Avant la version 2**, infra était un outil de déploiement : un registre, un runner, des skills, tout en
+> conteneurs. Il est dans l'historique, au tag `v0.2.15`.
 
-## La config est versionnée automatiquement
+## Ce que la page montre
 
-Après chaque run, le runner fait `git add -A` + commit + push du repo de config (`infra/gitsync.py`) : les constats de Claude (`registry.yaml`, `shared.yaml`), les définitions qu'il écrit (`shared/<S>/`), `host.yaml`… sont dans l'historique git sans geste humain, avec le nom du run et son statut en message. Le push passe par https + `GITHUB_TOKEN` (le token doit avoir *Contents: write* sur le repo de config), même si le remote est en ssh. Un push refusé n'échoue pas le run : il est consigné dans le run (`git.error`) et visible dans l'historique. Les écritures faites depuis le front (projets, services partagés, settings) et `infra set` sont commitées et poussées de la même façon (`ui : projet <P> modifié`…) ; la réponse de l'API porte le résultat `git`, et le front affiche un avertissement si le push a été refusé.
+- Chaque **app** : son commit, ses adresses (où elle répond, d'où on la joint, qui peut entrer), ses unités
+  (service systemd, conteneur…), ses ports ouverts hors du proxy, ses écarts.
+- Ce qui tient une adresse ou un port **hors des dossiers de production**, les routes qui ne mènent à aucune
+  unité, les ports que personne ne réclame.
+- Pour le propriétaire de portier, **le réglage de chaque adresse** : ouvrir à tous ou protéger, donner ou
+  retirer l'accès à un compte, créer ou retirer un lien d'invitation.
 
-## Services partagés (`shared.yaml`)
+Le rapport de lookout est rendu tel quel : infra ne recoupe rien. Si lookout ne répond pas, la page le dit.
 
-Trois catégories de conteneurs sur un hôte : l'**infra** de l'outil (`stack/` : traefik, cloudflared, ui), les **projets** (`registry.yaml`), et les **services partagés** (`shared.yaml`) — un broker MQTT, une base… consommés par plusieurs projets et souvent par des clients hors Docker (ESP, autres machines). Un service partagé existe en **un seul exemplaire** par hôte ; il est déclaré par l'humain (section « Services partagés » du front) avec ses choix : `kind` (ce que c'est), `listen` (`lan` et/ou `tailnet`, jamais 0.0.0.0 ; `lan` exige `host.yaml: lan_ip`), `port`, `auth`, `data`. Claude l'installe au clic (skill `shared-service`) : compose écrit dans `shared/<nom>/` du repo de config, données sous `/srv/shared/<nom>/data`, conteneur sur `traefik-net` avec l'alias `<nom>`. Un projet le consomme avec `uses: [<nom>]` : au run, Claude trouve dans le code quel service compose s'y connecte et par quelles variables (`consumers`, constat), et `compose_override` branche ces services sur `traefik-net` avec ces variables. Un `uses` non déclaré bloque le run du projet au lieu de créer un second exemplaire.
+## Qui est connecté
 
-## Les trois modes d'exposition
+infra est servi derrière portier, comme une app. Pour savoir qui est là, il ne croit aucun en-tête : il
+présente à portier le cookie de la requête (`POST /session` sur son API locale), **pour le nom sous lequel le
+front est servi** (`hote`, dans les réglages), et jamais pour celui que la requête prétend viser. Un cookie pris
+sur une autre app ne vaut donc rien ici.
 
-| `expose` | Accessible par | URL | Mécanisme |
-|---|---|---|---|
-| `none` | personne (daemon, collecteur, broker) | — | tourne dans Docker, aucune route HTTP |
-| `private` | les appareils du tailnet | `https://<domain>.<private_zone>` | DNS wildcard → IP Tailscale de l'hôte ; Traefik écoute sur cette IP ; certificat Let's Encrypt wildcard (DNS-01 Cloudflare) |
-| `public` | internet | `https://<domain>.<public_zone>` | CNAME → Cloudflare Tunnel → Traefik. Aucun port ouvert sur la box |
+- Un ordre part chez portier au nom de la personne que portier a reconnue. C'est portier qui décide si elle a
+  le droit : seul un de ses propriétaires est obéi.
+- Le détail des comptes invités n'est montré qu'à un propriétaire.
+- Une requête qui change quelque chose doit porter l'origine de la page (`Origin`) : une autre page ouverte dans
+  le même navigateur ne peut pas donner d'ordre.
+- La page ne charge ni script ni style d'un autre site.
 
-`previews: private|public` ajoute `https://pr-<N>.<domain>.<zone>` par pull request.
+## Installer sur une machine
 
-**Une authentification devant tout l'hôte** : `host.yaml → traefik.middlewares: [portier@file]` pose un middleware sur tous les points d'entrée des apps (`tailnet`, `tunnel`, `websecure`), donc devant chaque route, présente ou future, sans label à écrire. Sur le Pi, c'est [portier](https://github.com/AnMaLeNo/portier) (connexion Google, invitations, apps ouvertes ou protégées réglées dans son portail), déployé comme un projet du registre ; le middleware est défini dans `<config>/stack/traefik/dynamic/portier.yml`. Voir `docs/conventions.md` (Traefik).
-
-Un mode = un skill (`skills/expose/<mode>/SKILL.md`). Un type de service = un skill (`skills/service/<type>/SKILL.md`). Le repo de config peut en ajouter ou en remplacer dans `skills/` (même chemin relatif).
-
-## `registry.yaml` (repo de config)
-
-```yaml
-projects:
-  catacombes:
-    repo: https://github.com/AnMaLeNo/catacombes
-    enabled: true
-    service: compose        # compose | static ; absent → Claude choisit et l'écrit
-    expose: public          # none | private | public
-    domain: catacombes      # défaut : le nom du projet
-    container: web          # écrit par Claude au run (service compose qui reçoit le HTTP), pas à saisir
-    port: 8420              # idem (port d'écoute dans le container) ; de même compose_file, build, static_dir
-    previews: none          # none | private | public
-    uses: [mqtt]            # services partagés consommés (shared.yaml)
-    env: true               # secrets/projects/catacombes.env (sops)
-```
-
-Minimum : `repo` + `expose`. L'utilisateur décrit le *quoi* (repo, exposition, domaine, previews, dépendances, secrets) ; le *comment* (`service` s'il est absent, `container`, `port`, `compose_file`, `build`, `static_dir`) est constaté par Claude pendant le run et écrit dans le registre via `registry_set` — le front l'affiche en lecture seule, et ces champs ne comptent pas comme « modifié depuis le dernier run ».
-
-## Dépôt
+Il faut `cargo` (Rust 1.88 ou plus) et `git`, lookout en service, et de préférence portier. Aucune étape de
+construction pour le front : il est embarqué dans le binaire.
 
 ```
-README.md             ← tu es ici
-docs/                 conventions (chemins, réseaux, labels, noms), architecture, décisions
-skills/               1 SKILL.md par opération, écrits pour un LLM
-  expose/{none,private,public}/   service/{compose,static}/   previews/   undeploy/
-  bootstrap-host/   agent-account/   secrets/
-stack/                compose des services d'infra de l'outil : traefik/, cloudflared/, ui/ (les services partagés entre projets sont dans shared.yaml)
-src/                  l'outil (Rust, un binaire) : CLI, serveur MCP (`infra mcp`), API, runner, éditeur
-web/                  front (React/Vite), compilé dans web/dist puis embarqué dans le binaire
-editor_ext/           extension VS Code qui rouvre la session Claude d'un run
-example-config/       à quoi ressemble un repo de config
-install.sh            installation de l'outil sur un hôte déjà bootstrappé
+~/prod/infra/
+├── repo/    clone du dépôt, sur main, sans modification locale (le binaire est dans target/)
+└── data/    infra.toml (les réglages de la machine)
 ```
-
-## Installer sur un serveur
 
 ```bash
-sudo git clone --recursive git@github.com:<toi>/infra-<serveur>.git /srv/infra
-sudo /srv/infra/tool/install.sh      # dépendances, utilisateur ai-infra, binaire infra (release du tag de tool/), runner
-infra bootstrap                      # Traefik, tunnel, UI… (skill bootstrap-host)
+mkdir -p ~/prod/infra/data && cd ~/prod/infra
+git clone https://github.com/AnMaLeNo/infra.git repo
+(cd repo && cargo build --release --locked)
+cp repo/deploy/infra.exemple.toml data/infra.toml        # puis règle la machine (ci-dessous)
+cp repo/deploy/infra.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now infra
 ```
 
-Voir `skills/bootstrap-host/SKILL.md` pour un hôte vierge.
+Le compte qui lance infra doit pouvoir ouvrir le socket de lookout et celui de portier.
+
+Mettre à jour : `deploy/update.sh` (`git pull --ff-only`, compilation, relance).
+
+### Régler une machine
+
+`data/infra.toml`, commenté dans [`deploy/infra.exemple.toml`](deploy/infra.exemple.toml) :
+
+- `ecoute` : où le front écoute (`127.0.0.1:3160`) ;
+- `[lookout] socket` : le socket de l'API de lookout ;
+- `[portier] socket` et `hote` : l'API locale de portier, et le nom sous lequel ce front est servi.
+
+Puis une route chez le proxy vers `ecoute`, derrière le middleware de portier. Le front naît protégé, réservé
+au propriétaire ; c'est lui qui invite.
+
+## L'API du front
+
+Pour la page. Tout est en JSON ; une erreur est `{"erreur": "…"}`.
+
+| Appel | Ce qu'il fait |
+|---|---|
+| `GET /api/page` | le rapport de lookout tel quel (`rapport`), l'état de lookout, la personne connectée (`moi`), si elle peut régler |
+| `GET /api/acces?hote=` | le détail des accès d'une adresse, pour un propriétaire |
+| `POST /api/acces/proteger` | `{hote, protegee}` |
+| `POST /api/acces/ajouter`, `/api/acces/retirer` | `{hote, email}` |
+| `POST /api/invitations` | `{hote, note}` → `{lien}`, montré une seule fois |
+| `POST /api/invitations/retirer` | `{hote, id}` |
+| `GET /sante` | `ok` |
+
+## Pas encore fait
+
+- **La sauvegarde** : récolter ce qu'il faut pour reconstruire une machine (le rapport de lookout, l'adresse du
+  dépôt de chaque clone, les fichiers qui lancent chaque app, les secrets chiffrés) dans un dépôt à part, d'où
+  rien ne se lance.
+- Les règles d'une machine de production, écrites pour la session qui met en production.
+
+## Développer
+
+```bash
+cargo test          # le front de bout en bout, contre un faux lookout et un faux portier sur des sockets Unix
+```
+
+```
+src/main.rs       la ligne de commande
+src/serveur.rs    la page et son API ; qui est connecté ; les ordres à portier
+src/reglages.rs   les réglages
+src/unix.rs       une requête HTTP sur un socket Unix
+front/            la page : HTML, CSS et JavaScript sans dépendance, embarqués dans le binaire
+deploy/           le service, les réglages d'exemple, la mise à jour
+```

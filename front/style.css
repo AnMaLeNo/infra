@@ -1,0 +1,57 @@
+:root {
+  --fond: #f6f5f1; --carte: #ffffff; --creux: #efeee8; --texte: #1d1c19; --doux: #6a675f; --trait: #dddbd2;
+  --ok: #1f7a4d; --alerte: #b3261e; --repos: #8a867b; --lien: #1f5fae;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fond: #161614; --carte: #1f1f1c; --creux: #2a2a26; --texte: #eceae4; --doux: #a09c91; --trait: #37362f;
+    --ok: #57c08a; --alerte: #f2877f; --repos: #8d897e; --lien: #8cb8f0;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fond); color: var(--texte); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.haut, main { max-width: 60rem; margin: 0 auto; padding: 0 16px; }
+.haut { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 8px 16px; padding-top: 22px; }
+.droite { display: flex; align-items: center; gap: 12px; }
+main { padding-bottom: 48px; }
+h1 { font-size: 1.35rem; margin: 0; }
+h1 span { font-weight: 400; color: var(--doux); }
+h2 { font-size: 1.1rem; margin: 0; overflow-wrap: anywhere; }
+h3 { font-size: .82rem; font-weight: 600; color: var(--doux); margin: 16px 0 6px; }
+.partie { font-size: .95rem; font-weight: 600; margin: 28px 0 0; }
+p { margin: 0; }
+a { color: var(--lien); }
+code { font: .86em ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.doux { color: var(--doux); font-size: .88rem; }
+.carte { background: var(--carte); border: 1px solid var(--trait); border-radius: 12px; padding: 16px 18px; margin-top: 14px; }
+.tete { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.rang { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
+.rang > div { min-width: 0; }
+.fort { font-weight: 600; overflow-wrap: anywhere; }
+.details { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 3px; color: var(--doux); font-size: .88rem; }
+.etat { display: inline-flex; align-items: center; gap: 5px; }
+.etat::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--repos); flex: none; }
+.etat.ok::before { background: var(--ok); }
+.etat.alerte { color: var(--alerte); font-weight: 600; }
+.etat.alerte::before { background: var(--alerte); }
+.badge { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--trait); background: var(--creux); border-radius: 999px; padding: 0 8px; font-size: .78rem; color: var(--doux); }
+.badge.net { color: var(--texte); font-weight: 600; }
+.ecarts { list-style: none; margin: 12px 0 0; padding: 9px 13px; border: 1px solid var(--alerte); border-radius: 9px; display: flex; flex-direction: column; gap: 6px; }
+.ecarts b { color: var(--alerte); }
+.faits { list-style: none; margin: 12px 0 0; padding: 0; color: var(--doux); font-size: .88rem; }
+.bandeau { border: 1px solid var(--alerte); border-radius: 9px; padding: 10px 14px; margin-top: 16px; }
+.resume { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 16px; }
+button { font: inherit; font-size: .88rem; color: var(--texte); background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 4px 11px; cursor: pointer; }
+button:hover { background: var(--creux); }
+button:disabled { opacity: .55; cursor: default; }
+button.danger { color: var(--alerte); }
+input { font: inherit; font-size: .9rem; color: var(--texte); background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 4px 9px; min-width: 0; flex: 1; }
+dialog { width: min(34rem, calc(100vw - 32px)); border: 1px solid var(--trait); border-radius: 14px; padding: 20px; background: var(--carte); color: var(--texte); }
+dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.ligne { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.message { margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--creux); overflow-wrap: anywhere; }
+.message.alerte { color: var(--alerte); }
+.pied { margin-top: 32px; }
+form.ligne { margin-top: 10px; }
+dialog h2 + p { margin-top: 2px; }

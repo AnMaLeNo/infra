@@ -1,0 +1,14 @@
+# Les réglages d'infra : ce qui se règle une fois par machine, jamais par app.
+
+# Où le front écoute. Mets-le derrière le proxy de la machine, et derrière portier.
+ecoute = "127.0.0.1:3160"
+
+# lookout dit ce qui tourne (https://github.com/AnMaLeNo/lookout) : le socket de son API.
+[lookout]
+socket = "/home/agent/prod/lookout/data/lookout.sock"
+
+# portier dit qui peut entrer (https://github.com/AnMaLeNo/portier). Sans cette partie, la page montre ce qui
+# tourne, sans les accès, et personne n'y est connecté.
+# [portier]
+# socket = "/home/agent/prod/portier/data/portier.sock"   # son API locale
+# hote = "infra.exemple.com"                              # le nom sous lequel ce front est servi
