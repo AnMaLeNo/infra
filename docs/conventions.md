@@ -15,7 +15,7 @@ Tout ce qui est écrit ici est **la** façon de faire. Si un skill ou un projet 
 | `/srv/apps/<projet>/.env` | déchiffré depuis `secrets/projects/<projet>.env` (0600) | non |
 | `/srv/apps/<projet>/previews/pr-<N>/` | idem pour une preview | non |
 | `/srv/data/<projet>/` | données persistantes (bind mounts) — c'est ce qu'on sauvegarde | non |
-| `/srv/stack/<nom>/` | état runtime des stacks d'infra (acme.json, credentials tunnel) | non |
+| `/srv/stack/<nom>/` | état runtime des stacks d'infra (acme.json, credentials tunnel, mot de passe de l'API de Traefik pour lookout) | non |
 | `<config>/shared/<nom>/` | définition d'un service partagé (compose + conf), écrite par l'agent, **versionnée** | oui |
 | `/srv/shared/<nom>/data` | données d'un service partagé (bind mount) — c'est ce qu'on sauvegarde | non |
 
@@ -41,6 +41,8 @@ Tout ce qui est écrit ici est **la** façon de faire. Si un skill ou un projet 
 ## Traefik
 
 - Entrypoints : `tailnet` (`<tailscale_ip>:443`, TLS), `tailnet-http` (`<tailscale_ip>:80`, redirection), `tunnel` (`:8080`, HTTP, **non publié** — joignable uniquement par cloudflared dans `traefik-net`). Hôtes en `public_ingress: direct` (VPS) : `web` (`:80`) et `websecure` (`:443`).
+- API en lecture pour [lookout](https://github.com/AnMaLeNo/lookout) (ce qui tourne en production, par observation) : point d'entrée `lookout` (`:8099`), publié sur `127.0.0.1` de l'hôte seulement, sans les middlewares d'entrée, avec un seul routeur (`PathPrefix(/api)` → `api@internal`, `dynamic/lookout.yml`) derrière un mot de passe. `infra stack up traefik` le tire une fois et l'écrit dans `/srv/stack/traefik/lookout.motdepasse` (`compte:mot de passe`, lisible par le groupe `infra`) : c'est le fichier à donner à lookout (`[traefik] mot_de_passe`). Le mot de passe est là parce que tout conteneur de `traefik-net` et tout compte de l'hôte peuvent joindre ce port.
+- Un routeur nomme toujours ses points d'entrée (le tool `traefik_labels` le fait) : sans `entryPoints`, Traefik le pose sur tous, y compris `lookout`, donc sans les middlewares d'entrée.
 - Middlewares d'entrée : `host.yaml → traefik.middlewares` (ex. `[portier@file]`) les pose sur `tailnet`, `tunnel` et `websecure`, donc sur **toutes** les routes, labels ou fichiers, présentes et futures. Sert à mettre une authentification « forward-auth » (portier) devant tout l'hôte ; le middleware lui-même se définit dans `<config>/stack/traefik/dynamic/`. Changer la liste = `infra stack up traefik`. Un middleware de la liste qui n'existe pas (fichier absent, typo) fait tomber toutes les routes : le définir **avant** de l'ajouter.
 - Certificats : resolver `cf` = ACME DNS-01 Cloudflare, wildcard `*.<private_zone>` demandé une fois.
 - Labels (tool `traefik_labels`, jamais écrits dans les repos projets) :

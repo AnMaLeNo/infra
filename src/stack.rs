@@ -2,13 +2,15 @@
 //! Les services consommés par les projets (broker MQTT, base…) ne sont pas des stacks : voir shared.yaml.
 use std::fs;
 use std::os::unix::fs::{chown, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Result};
+use base64::Engine;
 use indexmap::IndexMap;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use serde_json::Value;
+use sha1::{Digest, Sha1};
 
 use crate::util::{dump_dotenv, run_json, write_private, Cmd};
 use crate::{config, paths, secrets, VERSION};
@@ -19,6 +21,8 @@ pub const NETWORK: &str = "traefik-net";
 pub const NETWORK_SUBNET: &str = "172.30.0.0/24";
 /// l'image officielle cloudflared tourne en `nonroot` (uid 65532) : le fichier de credentials doit lui appartenir
 pub const CLOUDFLARED_UID: u32 = 65532;
+/// compte du basicAuth devant l'API de Traefik (point d'entrée `lookout`, dynamic/lookout.yml)
+pub const LOOKOUT_USER: &str = "lookout";
 
 /// Stack de l'hôte (<config>/stack/<nom>) prioritaire sur celle de l'outil (tool/stack/<nom>).
 pub fn stack_dir(name: &str) -> Result<PathBuf> {
@@ -125,6 +129,27 @@ fn sync_dynamic(dst: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// Une ligne htpasswd `compte:{SHA}…`, lue par le basicAuth de Traefik. Le mot de passe est tiré au hasard
+/// (64 chiffres hexadécimaux) : la faiblesse de SHA-1 face à un mot de passe devinable ne joue pas ici.
+pub fn htpasswd(user: &str, password: &str) -> String {
+    format!("{user}:{{SHA}}{}", base64::engine::general_purpose::STANDARD.encode(Sha1::digest(password.as_bytes())))
+}
+
+/// Le mot de passe de l'API de Traefik pour lookout : `lookout.motdepasse` (`compte:mot de passe`, lisible par le
+/// groupe infra, c'est le fichier que lookout reçoit dans ses réglages) et `lookout.htpasswd` (monté dans Traefik).
+/// Tiré une fois, puis conservé. Retourne true si un fichier a changé.
+pub fn lookout_access(sd: &Path) -> Result<bool> {
+    let clear = sd.join("lookout.motdepasse");
+    let known = fs::read_to_string(&clear).ok().and_then(|t| t.trim().split_once(':').map(|(_, p)| p.to_string()));
+    let password = match known.filter(|p| !p.is_empty()) {
+        Some(p) => p,
+        None => format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()),
+    };
+    let mut changed = write_private(&clear, &format!("{LOOKOUT_USER}:{password}\n"), 0o640)?;
+    changed |= write_private(&sd.join("lookout.htpasswd"), &format!("{}\n", htpasswd(LOOKOUT_USER, &password)), 0o640)?;
+    Ok(changed)
+}
+
 /// Rend les fichiers de la stack dans STACK_STATE. Retourne true si un fichier a changé : les conteneurs
 /// ne voient pas un fichier remplacé (rename) derrière un bind mount, il faut alors les recréer.
 pub fn prepare(name: &str) -> Result<bool> {
@@ -137,6 +162,7 @@ pub fn prepare(name: &str) -> Result<bool> {
         }
         fs::set_permissions(&acme, fs::Permissions::from_mode(0o600))?;
         fs::create_dir_all(sd.join("certs"))?;
+        changed |= lookout_access(&sd)?;
         sync_dynamic(&sd.join("dynamic"))?;
         let src = stack_dir("traefik")?.join(format!("traefik.{}.yml", config::host()?.public_ingress));
         changed |= write_private(&sd.join("traefik.yml"), &render_static(&fs::read_to_string(src)?, &stack_env("traefik")?), 0o644)?;

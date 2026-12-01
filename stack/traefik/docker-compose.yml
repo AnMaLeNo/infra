@@ -14,12 +14,15 @@ services:
       # privé : uniquement sur l'IP Tailscale. L'entrypoint `tunnel` (:8080) n'est PAS publié.
       - "${TAILSCALE_IP}:443:443"
       - "${TAILSCALE_IP}:80:80"
+      # l'API de Traefik pour lookout (point d'entrée `lookout`) : l'hôte seulement
+      - "127.0.0.1:8099:8099"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ${STACK_STATE}/traefik.yml:/etc/traefik/traefik.yml:ro   # = traefik.${PUBLIC_INGRESS}.yml rendu par `infra stack up`
       - ${STACK_STATE}/dynamic:/etc/traefik/dynamic:ro   # = tool/stack/traefik/dynamic + <config>/stack/traefik/dynamic
       - ${STACK_STATE}/certs:/etc/traefik/certs:ro       # certs fournis par l'hôte (ex. `tailscale cert`)
       - ${STACK_STATE}/acme.json:/acme.json
+      - ${STACK_STATE}/lookout.htpasswd:/etc/traefik/lookout.htpasswd:ro   # écrit par `infra stack up traefik`
     networks:
       - traefik-net
 

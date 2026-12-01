@@ -14,4 +14,5 @@ Services partagés, un dossier par stack, lancés par `infra stack up <nom>` (= 
 - `<config>/stack/<nom>/docker-compose.yml` : stack propre à l'hôte (prioritaire sur `tool/stack/<nom>`), lancée comme les autres si elle est dans `host.yaml: stacks`. Ex. un pont `socat` vers un service legacy qui n'écoute que sur `127.0.0.1`.
 - `<config>/stack/traefik/dynamic/*.yml` : routeurs/services/certs Traefik supplémentaires, fusionnés avec ceux de l'outil dans `/srv/stack/traefik/dynamic/` à chaque `infra stack up traefik`.
 - `/srv/stack/traefik/certs/` : certificats fournis par l'hôte (ex. `tailscale cert`), montés en `/etc/traefik/certs`.
+- `http://127.0.0.1:8099/api` : l'API de Traefik en lecture, pour lookout (point d'entrée `lookout`, `dynamic/lookout.yml`). Compte et mot de passe dans `/srv/stack/traefik/lookout.motdepasse`, écrit par `infra stack up traefik` : `curl -u "$(cat /srv/stack/traefik/lookout.motdepasse)" http://127.0.0.1:8099/api/http/routers`.
 - `TRAEFIK_NET_GATEWAY` (env des stacks et de Traefik, go-template `{{ env "TRAEFIK_NET_GATEWAY" }}`) : IP de l'hôte vue depuis `traefik-net` (réseau créé en `172.30.0.0/24`).

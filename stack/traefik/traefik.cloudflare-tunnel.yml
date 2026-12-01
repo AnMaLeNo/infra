@@ -24,6 +24,10 @@ entryPoints:
       trustedIPs: ["172.16.0.0/12", "10.0.0.0/8"]
     http:
       middlewares: {{ env `TRAEFIK_ENTRYPOINT_MIDDLEWARES` }}
+  lookout:
+    # API de Traefik en lecture, pour lookout : publiée sur 127.0.0.1 seulement, sans les middlewares d'entrée
+    # (portier ne doit pas la fermer). Le routeur et son mot de passe : dynamic/lookout.yml.
+    address: ":8099"
 
 providers:
   docker:
