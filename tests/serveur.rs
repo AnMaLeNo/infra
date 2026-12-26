@@ -22,28 +22,16 @@ type Journal = Arc<Mutex<Vec<(String, Value)>>>;
 /// Un faux lookout : un rapport d'une app.
 async fn faux_lookout(dossier: &Path) -> PathBuf {
     let socket = dossier.join("lookout.sock");
-    let app = Router::new().route("/", get(|| async { Json(json!({"machine": "essai", "lu_le": "2026-12-01T21:00:00+01:00", "apps": [{"nom": "demo"}], "ecarts": []})) }));
+    let app = Router::new().route("/", get(|| async { Json(json!({"machine": "essai", "lu_le": "2026-12-01T21:00:00+01:00", "apps": [{"nom": "demo", "adresses": [{"hote": "demo.exemple.com"}, {"regle": "PathPrefix(`/x`)"}]}], "hors_racine": [{"adresses": [{"hote": "auth.exemple.com"}]}], "routes_orphelines": [{"hote": "vieux.exemple.com"}], "ecarts": []})) }));
     let ecoute = tokio::net::UnixListener::bind(&socket).unwrap();
     tokio::spawn(async move { axum::serve(ecoute, app).await.unwrap() });
     socket
 }
 
-/// Un faux portier : il note les ordres reçus, et n'obéit qu'à son propriétaire.
+/// Un faux portier : il note ce qu'on lui demande, et refuse tout ordre, comme la prise d'infra.
 async fn faux_portier(dossier: &Path, journal: Journal) -> PathBuf {
     let socket = dossier.join("portier.sock");
-    let ordre = |chemin: &'static str, journal: Journal| {
-        post(move |Json(corps): Json<Value>| {
-            let journal = journal.clone();
-            async move {
-                if corps["au_nom_de"] != CHEF {
-                    return (StatusCode::FORBIDDEN, Json(json!({"error": "pas un propriétaire"})));
-                }
-                journal.lock().unwrap().push((chemin.to_string(), corps));
-                (StatusCode::OK, Json(if chemin == "/invitations" { json!({"lien": "https://auth.exemple.com/i/abc"}) } else { json!({"ok": true}) }))
-            }
-        })
-    };
-    let vus = journal.clone();
+    let (vus, lus, ordres) = (journal.clone(), journal.clone(), journal);
     let app = Router::new()
         .route("/sante", get(|| async { Json(json!({"front": "https://auth.exemple.com", "proprietaires": [CHEF]})) }))
         .route(
@@ -64,16 +52,21 @@ async fn faux_portier(dossier: &Path, journal: Journal) -> PathBuf {
         )
         .route(
             "/lire",
-            post(|Json(q): Json<Value>| async move {
-                let hote = q["hotes"][0].as_str().unwrap_or_default().to_string();
-                Json(json!({"apps": [{"hote": hote, "connue": true, "protegee": true, "portail": false, "membres": [{"email": "sam@exemple.com", "depuis": 1}], "invitations": []}]}))
+            post(move |Json(q): Json<Value>| async move {
+                lus.lock().unwrap().push(("/lire".to_string(), q.clone()));
+                // Le portail n'a pas de page de réglage.
+                let app = |h: &Value| {
+                    let hote = h.as_str().unwrap();
+                    let reglages = if hote == "auth.exemple.com" { String::new() } else { format!("https://auth.exemple.com/#/app/essai/{hote}") };
+                    json!({"hote": hote, "reglages": reglages, "membres": [{"email": "sam@exemple.com"}]})
+                };
+                Json(json!({"apps": q["hotes"].as_array().unwrap().iter().map(app).collect::<Vec<_>>()}))
             }),
         )
-        .route("/apps/proteger", ordre("/apps/proteger", journal.clone()))
-        .route("/acces/ajouter", ordre("/acces/ajouter", journal.clone()))
-        .route("/acces/retirer", ordre("/acces/retirer", journal.clone()))
-        .route("/invitations", ordre("/invitations", journal.clone()))
-        .route("/invitations/retirer", ordre("/invitations/retirer", journal.clone()));
+        .fallback(move |uri: axum::http::Uri| async move {
+            ordres.lock().unwrap().push((uri.path().to_string(), Value::Null));
+            StatusCode::METHOD_NOT_ALLOWED
+        });
     let ecoute = tokio::net::UnixListener::bind(&socket).unwrap();
     tokio::spawn(async move { axum::serve(ecoute, app).await.unwrap() });
     socket
@@ -97,54 +90,45 @@ async fn banc(avec_portier: bool) -> Banc {
     Banc { routeur: infra::serveur::routeur(Reglages::analyser(&texte).unwrap()), journal, _dossier: dossier }
 }
 
-/// Une requête au front. `qui` : le cookie de la personne ; `origine` : l'en-tête Origin.
-async fn appel(b: &Banc, methode: &str, chemin: &str, qui: Option<&str>, origine: Option<&str>, corps: Option<Value>) -> (StatusCode, Value) {
-    let mut q = Request::builder().method(methode).uri(chemin).header("host", "infra.exemple.com");
+/// Une requête au front. `qui` : le cookie de la personne.
+async fn appel(b: &Banc, methode: &str, chemin: &str, qui: Option<&str>) -> (StatusCode, Value) {
+    let mut q = Request::builder().method(methode).uri(chemin).header("host", ICI_HOTE);
     if let Some(qui) = qui {
         q = q.header("cookie", qui);
     }
-    if let Some(origine) = origine {
-        q = q.header("origin", origine);
-    }
-    let q = match corps {
-        Some(c) => q.header("content-type", "application/json").body(Body::from(serde_json::to_vec(&c).unwrap())),
-        None => q.body(Body::empty()),
-    }
-    .unwrap();
+    let q = q.body(Body::empty()).unwrap();
     let r = b.routeur.clone().oneshot(q).await.unwrap();
     let code = r.status();
     let octets = r.into_body().collect().await.unwrap().to_bytes();
     (code, serde_json::from_slice(&octets).unwrap_or(Value::Null))
 }
 
-const ICI: Option<&str> = Some("https://infra.exemple.com");
-
 #[tokio::test]
 async fn la_page_rend_le_rapport_de_lookout_tel_quel() {
     let b = banc(true).await;
-    let (code, v) = appel(&b, "GET", "/api/page", Some(COOKIE_CHEF), None, None).await;
+    let (code, v) = appel(&b, "GET", "/api/page", Some(COOKIE_CHEF)).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(v["lookout"]["etat"], "ok");
     assert_eq!(v["rapport"]["machine"], "essai");
     assert_eq!(v["rapport"]["apps"][0]["nom"], "demo");
-    // Le compte que portier reconnaît au cookie, en minuscules ; propriétaire, il peut régler.
+    // Le compte que portier reconnaît au cookie, en minuscules ; propriétaire.
     assert_eq!(v["moi"], CHEF);
-    assert_eq!(v["peut_regler"], true);
+    assert_eq!(v["proprietaire"], true);
     assert_eq!(v["portier"], true);
     assert_eq!(v["portail"], "https://auth.exemple.com");
 
-    // Une personne invitée voit la page, sans pouvoir régler. Sans cookie, ou avec un cookie inconnu : personne.
-    let (_, v) = appel(&b, "GET", "/api/page", Some(COOKIE_SAM), None, None).await;
-    assert_eq!((&v["moi"], &v["peut_regler"]), (&json!("sam@exemple.com"), &json!(false)));
-    let (_, v) = appel(&b, "GET", "/api/page", None, None, None).await;
-    assert_eq!((&v["moi"], &v["peut_regler"]), (&Value::Null, &json!(false)));
-    let (_, v) = appel(&b, "GET", "/api/page", Some("portier_app=inconnu"), None, None).await;
+    // Une personne invitée voit la page, sans être propriétaire. Sans cookie, ou avec un cookie inconnu : personne.
+    let (_, v) = appel(&b, "GET", "/api/page", Some(COOKIE_SAM)).await;
+    assert_eq!((&v["moi"], &v["proprietaire"]), (&json!("sam@exemple.com"), &json!(false)));
+    let (_, v) = appel(&b, "GET", "/api/page", None).await;
+    assert_eq!((&v["moi"], &v["proprietaire"]), (&Value::Null, &json!(false)));
+    let (_, v) = appel(&b, "GET", "/api/page", Some("portier_app=inconnu")).await;
     assert_eq!(v["moi"], Value::Null);
     // Un en-tête qui prétend dire qui est là n'est pas cru.
     let q = Request::builder().uri("/api/page").header("x-portier-email", CHEF).body(Body::empty()).unwrap();
     let r = b.routeur.clone().oneshot(q).await.unwrap();
     let v: Value = serde_json::from_slice(&r.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    assert_eq!((&v["moi"], &v["peut_regler"]), (&Value::Null, &json!(false)));
+    assert_eq!((&v["moi"], &v["proprietaire"]), (&Value::Null, &json!(false)));
     // portier est interrogé pour le nom des réglages, pas pour celui que la requête prétend viser.
     let q = Request::builder().uri("/api/page").header("host", "autre.exemple.com").header("cookie", COOKIE_CHEF).body(Body::empty()).unwrap();
     b.routeur.clone().oneshot(q).await.unwrap();
@@ -156,74 +140,49 @@ async fn sans_lookout_ni_portier_la_page_le_dit() {
     let dossier = tempfile::tempdir().unwrap();
     let texte = format!("ecoute = \"127.0.0.1:0\"\n[lookout]\nsocket = \"{}\"\n", dossier.path().join("absent.sock").display());
     let b = Banc { routeur: infra::serveur::routeur(Reglages::analyser(&texte).unwrap()), journal: Arc::default(), _dossier: dossier };
-    let (code, v) = appel(&b, "GET", "/api/page", Some(COOKIE_CHEF), None, None).await;
+    let (code, v) = appel(&b, "GET", "/api/page", Some(COOKIE_CHEF)).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(v["lookout"]["etat"], "absent");
     assert_eq!(v["rapport"], Value::Null);
-    // Sans portier réglé, personne n'est connecté, et aucun ordre ne part.
-    assert_eq!((&v["portier"], &v["moi"], &v["peut_regler"]), (&json!(false), &Value::Null, &json!(false)));
-    let (code, _) = appel(&b, "POST", "/api/acces/proteger", Some(COOKIE_CHEF), ICI, Some(json!({"hote": "demo.exemple.com", "protegee": false}))).await;
-    assert_eq!(code, StatusCode::FORBIDDEN);
+    // Sans portier réglé, personne n'est connecté, et aucun réglage n'est proposé.
+    assert_eq!((&v["portier"], &v["moi"], &v["proprietaire"]), (&json!(false), &Value::Null, &json!(false)));
+    assert_eq!(v["reglages"], Value::Null);
 }
 
 #[tokio::test]
-async fn un_ordre_part_au_nom_de_la_personne_connectee() {
+async fn chaque_adresse_mene_a_sa_page_dans_portier_pour_le_proprietaire_seul() {
     let b = banc(true).await;
-    let (code, v) = appel(&b, "POST", "/api/acces/proteger", Some(COOKIE_CHEF), ICI, Some(json!({"hote": " Demo.Exemple.com ", "protegee": false}))).await;
-    assert_eq!(code, StatusCode::OK, "{v}");
-    assert!(v["message"].as_str().unwrap().contains("ouverte à tous"));
-    let (code, v) = appel(&b, "POST", "/api/invitations", Some(COOKIE_CHEF), ICI, Some(json!({"hote": "demo.exemple.com", "note": "Sam"}))).await;
-    assert_eq!((code, &v["lien"]), (StatusCode::OK, &json!("https://auth.exemple.com/i/abc")));
-    let (code, _) = appel(&b, "POST", "/api/acces/ajouter", Some(COOKIE_CHEF), ICI, Some(json!({"hote": "demo.exemple.com", "email": "Sam@Exemple.com"}))).await;
-    assert_eq!(code, StatusCode::OK);
-    let (code, _) = appel(&b, "POST", "/api/acces/retirer", Some(COOKIE_CHEF), ICI, Some(json!({"hote": "demo.exemple.com", "email": "sam@exemple.com"}))).await;
-    assert_eq!(code, StatusCode::OK);
-    let (code, _) = appel(&b, "POST", "/api/invitations/retirer", Some(COOKIE_CHEF), ICI, Some(json!({"hote": "demo.exemple.com", "id": "abc"}))).await;
-    assert_eq!(code, StatusCode::OK);
+    let (_, v) = appel(&b, "GET", "/api/page", Some(COOKIE_CHEF)).await;
+    // Les apps, ce qui est hors racine et les routes orphelines ; pas le portail, ni une route sans nom d'hôte.
+    assert_eq!(
+        v["reglages"],
+        json!({
+            "demo.exemple.com": "https://auth.exemple.com/#/app/essai/demo.exemple.com",
+            "vieux.exemple.com": "https://auth.exemple.com/#/app/essai/vieux.exemple.com",
+        })
+    );
+    // Les comptes invités ne passent pas par infra.
+    assert!(!v.to_string().contains("sam@exemple.com"));
 
-    let journal: Vec<(String, Value)> = b.journal.lock().unwrap().iter().filter(|(chemin, _)| chemin != "/session").cloned().collect();
-    assert_eq!(journal.len(), 5);
-    assert_eq!(journal[0], ("/apps/proteger".to_string(), json!({"hote": "demo.exemple.com", "protegee": false, "au_nom_de": CHEF})));
-    assert_eq!(journal[2].1, json!({"hote": "demo.exemple.com", "email": "sam@exemple.com", "au_nom_de": CHEF}));
-    // Le compte vient toujours de la session que portier reconnaît, jamais du corps de la requête.
-    assert!(journal.iter().all(|(_, corps)| corps["au_nom_de"] == CHEF));
-}
-
-#[tokio::test]
-async fn ce_qui_ne_vient_pas_de_la_page_ou_d_une_personne_est_refuse() {
-    let b = banc(true).await;
-    let corps = || Some(json!({"hote": "demo.exemple.com", "protegee": false, "au_nom_de": CHEF}));
-    // Sans origine, ou depuis une autre page : refusé, même pour le propriétaire.
-    for origine in [None, Some("https://autre.exemple.com"), Some("https://infra.exemple.com.pirate.net")] {
-        let (code, _) = appel(&b, "POST", "/api/acces/proteger", Some(COOKIE_CHEF), origine, corps()).await;
-        assert_eq!(code, StatusCode::FORBIDDEN, "{origine:?}");
-    }
-    // Sans session : refusé, même si le corps prétend parler au nom du propriétaire.
-    let (code, _) = appel(&b, "POST", "/api/acces/proteger", None, ICI, corps()).await;
-    assert_eq!(code, StatusCode::FORBIDDEN);
-    // Un compte qui n'est pas propriétaire : c'est portier qui refuse.
-    let (code, v) = appel(&b, "POST", "/api/acces/proteger", Some(COOKIE_SAM), ICI, corps()).await;
-    assert_eq!(code, StatusCode::FORBIDDEN);
-    assert!(v["erreur"].as_str().unwrap().contains("propriétaire"));
-    // Ce qui n'est pas un nom d'hôte ou une adresse e-mail ne part pas chez portier.
-    let (code, _) = appel(&b, "POST", "/api/acces/proteger", Some(COOKIE_CHEF), ICI, Some(json!({"hote": "demo/../x", "protegee": true}))).await;
-    assert_eq!(code, StatusCode::BAD_REQUEST);
-    let (code, _) = appel(&b, "POST", "/api/acces/ajouter", Some(COOKIE_CHEF), ICI, Some(json!({"hote": "demo.exemple.com", "email": "sam"}))).await;
-    assert_eq!(code, StatusCode::BAD_REQUEST);
-    assert!(b.journal.lock().unwrap().iter().all(|(chemin, _)| chemin == "/session"));
-}
-
-#[tokio::test]
-async fn le_detail_des_acces_n_est_montre_qu_au_proprietaire() {
-    let b = banc(true).await;
-    let (code, v) = appel(&b, "GET", "/api/acces?hote=demo.exemple.com", Some(COOKIE_CHEF), None, None).await;
-    assert_eq!(code, StatusCode::OK);
-    assert_eq!(v["membres"][0]["email"], "sam@exemple.com");
+    let lectures = |b: &Banc| b.journal.lock().unwrap().iter().filter(|(chemin, _)| chemin == "/lire").count();
+    assert_eq!(lectures(&b), 1);
     for qui in [Some(COOKIE_SAM), None] {
-        let (code, v) = appel(&b, "GET", "/api/acces?hote=demo.exemple.com", qui, None, None).await;
-        assert_eq!(code, StatusCode::FORBIDDEN);
-        assert!(v.get("membres").is_none());
+        let (_, v) = appel(&b, "GET", "/api/page", qui).await;
+        assert_eq!(v["reglages"], Value::Null);
     }
+    assert_eq!(lectures(&b), 1);
+}
+
+#[tokio::test]
+async fn aucun_acces_ne_se_regle_par_infra() {
+    let b = banc(true).await;
+    for chemin in ["/api/acces", "/api/acces/proteger", "/api/acces/ajouter", "/api/acces/retirer", "/api/invitations", "/api/invitations/retirer"] {
+        for methode in ["GET", "POST"] {
+            let (code, _) = appel(&b, methode, chemin, Some(COOKIE_CHEF)).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{methode} {chemin}");
+        }
+    }
+    assert!(b.journal.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

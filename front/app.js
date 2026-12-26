@@ -1,4 +1,4 @@
-// La page d'infra : ce que lookout lit de la machine, et les accès que portier tient.
+// La page d'infra : ce que lookout lit de la machine, et le chemin vers portier, où se règlent les accès.
 // Tout ce qui vient de la machine est posé comme du texte, jamais comme du HTML.
 "use strict";
 
@@ -55,7 +55,7 @@ let page = null;
 function ligneAdresse(a) {
   const [libelle, net, sens] = ACCES[a.acces] || [a.acces, false, ""];
   const portier = a.portier || {};
-  const reglable = page.peut_regler && a.hote && (a.acces === "protegee" || a.acces === "ouverte");
+  const reglage = (a.acces === "protegee" || a.acces === "ouverte") && page.reglages && page.reglages[a.hote];
   const invites = a.acces === "protegee" && typeof portier.invites === "number"
     ? (portier.invites === 0 ? "aucun compte invité" : pluriel(portier.invites, "compte invité", "comptes invités")) + (portier.invitations ? `, ${pluriel(portier.invitations, "invitation")} en cours` : "")
     : null;
@@ -67,7 +67,7 @@ function ligneAdresse(a) {
         etat(a.repond ? "répond" : "ne répond pas", a.repond ? "ok" : "alerte"),
         (a.exposition || []).length > 0 && el("span", {}, a.exposition.map((x) => EXPOSITION[x] || x).join(", ")),
         invites && el("span", {}, invites))),
-    reglable && el("button", { type: "button", "aria-label": `Régler l'accès de ${a.hote}`, onclick: () => ouvrirReglage(a.hote) }, "Régler l'accès"));
+    reglage && el("a", { class: "bouton", href: reglage, target: "_blank", rel: "noopener noreferrer", "aria-label": `Régler l'accès de ${a.hote} dans portier (nouvel onglet)` }, "Régler l'accès"));
 }
 
 function ligneUnite(u) {
@@ -125,6 +125,13 @@ function blocHorsRacine(h) {
 
 // --- La page -----------------------------------------------------------------------------------
 
+/** Où se règlent les accès, dit à la personne qui regarde. */
+function phraseAcces() {
+  if (!page.portier) return "portier n'est pas réglé ou ne répond pas : les accès ne se règlent pas d'ici.";
+  if (!page.proprietaire) return "Les accès sont réglés par le propriétaire de portier.";
+  return page.reglages ? "Les accès se règlent dans portier." : "portier n'a pas dit où régler chaque accès : passe par le portail.";
+}
+
 function afficher() {
   const racine = $("page");
   const r = page.rapport;
@@ -145,7 +152,7 @@ function afficher() {
     el("div", { class: "resume" },
       el("span", {}, pluriel(apps.length, "app")),
       etat(total === 0 ? "aucun écart" : pluriel(total, "écart"), total === 0 ? "ok" : "alerte"),
-      page.portier ? (page.peut_regler ? el("span", { class: "doux" }, "Tu règles les accès d'ici.") : el("span", { class: "doux" }, "Les accès sont réglés par le propriétaire de portier.")) : el("span", { class: "doux" }, "portier n'est pas réglé : les accès ne sont pas montrés."),
+      el("span", { class: "doux" }, phraseAcces()),
       page.portail && el("a", { href: page.portail, target: "_blank", rel: "noopener noreferrer" }, "Le portail")),
     illisibles.length > 0 && el("ul", { class: "ecarts" }, illisibles.map((t) => el("li", {}, el("b", {}, "Illisible : "), t))),
     ecarts(r.ecarts),
@@ -170,64 +177,6 @@ async function lire() {
   } finally {
     $("relire").disabled = false;
   }
-}
-
-// --- Le réglage d'une adresse ------------------------------------------------------------------
-
-/** Un ordre à portier, par le serveur d'infra. Rend la réponse, ou lève la phrase du refus. */
-async function ordre(chemin, corps) {
-  const reponse = await fetch(chemin, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(corps) });
-  const v = await reponse.json().catch(() => ({}));
-  if (!reponse.ok) throw new Error(v.erreur || `le serveur répond ${reponse.status}`);
-  return v;
-}
-
-async function ouvrirReglage(hote, message) {
-  const boite = $("reglage");
-  const fermer = el("button", { type: "button", onclick: () => boite.close() }, "Fermer");
-  remplir(boite, el("h2", { id: "reglage-titre" }, hote), el("p", { class: "doux" }, "Lecture des accès…"), el("div", { class: "ligne" }, fermer));
-  if (!boite.open) boite.showModal();
-  let app;
-  try {
-    const reponse = await fetch(`api/acces?hote=${encodeURIComponent(hote)}`, { headers: { accept: "application/json" } });
-    app = await reponse.json();
-    if (!reponse.ok) throw new Error(app.erreur || `le serveur répond ${reponse.status}`);
-  } catch (e) {
-    remplir(boite, el("h2", { id: "reglage-titre" }, hote), el("p", { class: "message alerte" }, String(e.message || e)), el("h3", {}), fermer);
-    return;
-  }
-  /** Lance un ordre, puis relit le réglage et la page. Un refus s'affiche sans rien fermer. */
-  const agir = (chemin, corps) => async (evenement) => {
-    if (evenement) evenement.preventDefault();
-    try {
-      const v = await ordre(chemin, { hote, ...corps });
-      await ouvrirReglage(hote, v);
-      lire();
-    } catch (e) {
-      await ouvrirReglage(hote, { erreur: String(e.message || e) });
-    }
-  };
-  const compte = el("input", { type: "email", placeholder: "adresse Google", "aria-label": "Adresse Google à inviter", required: true });
-  const note = el("input", { type: "text", maxlength: 80, placeholder: "pour qui ? (note)", "aria-label": "Note de l'invitation" });
-  const membres = app.membres || [];
-  const invitations = app.invitations || [];
-  remplir(boite, 
-    el("h2", { id: "reglage-titre" }, hote),
-    el("p", { class: "doux" }, app.protegee ? "Protégée : il faut être invité pour y entrer." : "Ouverte à tous : on y entre sans connexion.", app.connue === false && " portier n'a encore vu passer aucune requête pour ce nom."),
-    message && message.erreur && el("p", { class: "message alerte", role: "alert" }, message.erreur),
-    message && message.message && el("p", { class: "message", role: "status" }, message.message, message.lien && [el("br"), el("code", {}, message.lien)]),
-    el("h3", {}, "Qui peut entrer"),
-    el("div", { class: "ligne" }, app.protegee
-      ? el("button", { type: "button", onclick: agir("api/acces/proteger", { protegee: false }) }, "Ouvrir à tous")
-      : el("button", { type: "button", onclick: agir("api/acces/proteger", { protegee: true }) }, "Protéger")),
-    el("h3", {}, "Comptes invités"),
-    membres.length === 0 ? el("p", { class: "doux" }, "Aucun.") : el("ul", { class: "liste" }, membres.map((m) => el("li", { class: "rang" }, el("span", {}, m.email), el("button", { type: "button", class: "danger", onclick: agir("api/acces/retirer", { email: m.email }) }, "Retirer")))),
-    el("form", { class: "ligne", onsubmit: (e) => agir("api/acces/ajouter", { email: compte.value })(e) }, compte, el("button", { type: "submit" }, "Donner l'accès")),
-    el("h3", {}, "Invitations en cours"),
-    invitations.length === 0 ? el("p", { class: "doux" }, "Aucune.") : el("ul", { class: "liste" }, invitations.map((i) => el("li", { class: "rang" }, el("span", {}, i.note || "(sans note)"), el("button", { type: "button", class: "danger", onclick: agir("api/invitations/retirer", { id: i.id }) }, "Retirer")))),
-    el("form", { class: "ligne", onsubmit: (e) => agir("api/invitations", { note: note.value })(e) }, note, el("button", { type: "submit" }, "Créer un lien d'invitation")),
-    el("h3", {}),
-    fermer);
 }
 
 $("relire").addEventListener("click", lire);
