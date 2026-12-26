@@ -7,8 +7,9 @@ ecoute = "127.0.0.1:3160"
 [lookout]
 socket = "/home/agent/prod/lookout/data/lookout.sock"
 
-# portier dit qui peut entrer (https://github.com/AnMaLeNo/portier). Sans cette partie, la page montre ce qui
+# portier tient les accès, et c'est chez lui qu'ils se règlent (https://github.com/AnMaLeNo/portier). Sa prise pour
+# infra n'a besoin que de : peut = ["lire", "reconnaitre"]. Sans cette partie, la page montre ce qui
 # tourne, sans les accès, et personne n'y est connecté.
 # [portier]
-# socket = "/home/agent/prod/portier/data/portier.sock"   # son API locale
+# socket = "/home/agent/prod/portier/data/prises/infra/portier.sock"   # la prise d'infra
 # hote = "infra.exemple.com"                              # le nom sous lequel ce front est servi

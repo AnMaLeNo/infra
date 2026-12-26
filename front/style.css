@@ -42,16 +42,9 @@ code { font: .86em ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap
 .faits { list-style: none; margin: 12px 0 0; padding: 0; color: var(--doux); font-size: .88rem; }
 .bandeau { border: 1px solid var(--alerte); border-radius: 9px; padding: 10px 14px; margin-top: 16px; }
 .resume { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 16px; }
-button { font: inherit; font-size: .88rem; color: var(--texte); background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 4px 11px; cursor: pointer; }
-button:hover { background: var(--creux); }
+button, .bouton { font: inherit; font-size: .88rem; color: var(--texte); background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 4px 11px; cursor: pointer; }
+button:hover, .bouton:hover { background: var(--creux); }
+.bouton { text-decoration: none; }
 button:disabled { opacity: .55; cursor: default; }
-button.danger { color: var(--alerte); }
-input { font: inherit; font-size: .9rem; color: var(--texte); background: var(--carte); border: 1px solid var(--trait); border-radius: 8px; padding: 4px 9px; min-width: 0; flex: 1; }
-dialog { width: min(34rem, calc(100vw - 32px)); border: 1px solid var(--trait); border-radius: 14px; padding: 20px; background: var(--carte); color: var(--texte); }
-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .ligne { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.message { margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--creux); overflow-wrap: anywhere; }
-.message.alerte { color: var(--alerte); }
 .pied { margin-top: 32px; }
-form.ligne { margin-top: 10px; }
-dialog h2 + p { margin-top: 2px; }

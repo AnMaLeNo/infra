@@ -1,18 +1,18 @@
 //! Le front : une page, et l'API qu'elle appelle.
 //!
 //! - Ce qui tourne vient de lookout, tel quel : infra ne recoupe rien et ne note rien.
-//! - Les accès sont tenus par portier. Les ordres lui sont passés **au nom de la personne connectée**, et c'est
-//!   lui qui décide si elle a le droit (seul un de ses propriétaires est obéi).
+//! - Les accès se règlent dans portier, et nulle part ailleurs : infra y envoie, à la page de l'app. Il ne passe
+//!   aucun ordre.
 //! - La personne connectée est celle que portier reconnaît au cookie de la requête, pour le nom sous lequel ce
 //!   front est servi. Aucun en-tête n'est cru : voir le README, « Qui est connecté ».
 
-use axum::extract::{Query, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router};
-use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,29 +21,6 @@ use crate::unix;
 
 type Etat = Arc<Reglages>;
 
-/// Une erreur, dite à la personne : un code et une phrase.
-pub struct Erreur(StatusCode, String);
-
-impl Erreur {
-    fn refus(texte: impl Into<String>) -> Self {
-        Erreur(StatusCode::BAD_REQUEST, texte.into())
-    }
-    fn interdit(texte: impl Into<String>) -> Self {
-        Erreur(StatusCode::FORBIDDEN, texte.into())
-    }
-    fn panne(texte: impl Into<String>) -> Self {
-        Erreur(StatusCode::BAD_GATEWAY, texte.into())
-    }
-}
-
-impl IntoResponse for Erreur {
-    fn into_response(self) -> Response {
-        (self.0, Json(json!({ "erreur": self.1 }))).into_response()
-    }
-}
-
-type Resultat<T> = Result<T, Erreur>;
-
 pub fn routeur(reglages: Reglages) -> Router {
     Router::new()
         .route("/", get(|| async { fichier("text/html; charset=utf-8", include_str!("../front/index.html")) }))
@@ -51,12 +28,6 @@ pub fn routeur(reglages: Reglages) -> Router {
         .route("/style.css", get(|| async { fichier("text/css; charset=utf-8", include_str!("../front/style.css")) }))
         .route("/sante", get(|| async { "ok" }))
         .route("/api/page", get(page))
-        .route("/api/acces", get(acces))
-        .route("/api/acces/proteger", post(proteger))
-        .route("/api/acces/ajouter", post(ajouter))
-        .route("/api/acces/retirer", post(retirer))
-        .route("/api/invitations", post(inviter))
-        .route("/api/invitations/retirer", post(retirer_invitation))
         .with_state(Arc::new(reglages))
 }
 
@@ -84,7 +55,7 @@ fn fichier(genre: &'static str, contenu: &'static str) -> Response {
 /// La personne connectée, telle que portier la reconnaît.
 struct Session {
     email: String,
-    /// Elle est propriétaire chez portier : elle voit et règle les accès.
+    /// Elle est propriétaire chez portier : c'est à elle qu'on montre où se règlent les accès.
     proprietaire: bool,
 }
 
@@ -104,22 +75,9 @@ async fn connecte(r: &Reglages, entetes: &HeaderMap) -> Option<Session> {
     (!email.is_empty()).then(|| Session { email, proprietaire: v["proprietaire"].as_bool().unwrap_or(false) })
 }
 
-/// Une requête qui change quelque chose doit venir de la page elle-même : son en-tête `Origin` nomme le nom
-/// sous lequel ce front est servi. Une autre page, ouverte dans le même navigateur, ne peut pas donner d'ordre.
-fn meme_origine(r: &Reglages, entetes: &HeaderMap) -> bool {
-    let Some(p) = r.portier.as_ref() else { return false };
-    let Some(origine) = entetes.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return false };
-    origine.split_once("://").is_some_and(|(_, reste)| reste.eq_ignore_ascii_case(&p.hote))
-}
-
 /// Un nom d'hôte, tel qu'on accepte de le passer à portier.
 pub fn hote_valide(hote: &str) -> bool {
     !hote.is_empty() && hote.len() <= 253 && hote.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') && !hote.starts_with(['.', '-'])
-}
-
-fn hote(h: &str) -> Resultat<String> {
-    let h = h.trim().to_lowercase();
-    if hote_valide(&h) { Ok(h) } else { Err(Erreur::refus("Ce n'est pas un nom d'hôte.")) }
 }
 
 // --- lookout -----------------------------------------------------------------------------------
@@ -154,126 +112,44 @@ async fn portail(r: &Reglages) -> Option<String> {
     Some(v["front"].as_str().unwrap_or_default().to_string())
 }
 
-/// Un appel à l'API locale de portier. Ses refus deviennent des phrases pour la personne.
-async fn appeler(r: &Reglages, chemin: &str, corps: Value) -> Resultat<Value> {
-    let Some(p) = r.portier.as_ref().filter(|p| p.socket.exists()) else {
-        return Err(Erreur(StatusCode::NOT_FOUND, "portier n'est pas installé sur cette machine.".into()));
-    };
-    let (code, reponse) = unix::requete(&p.socket, "POST", chemin, Some(&corps), Duration::from_secs(5)).await.map_err(|e| Erreur::panne(format!("portier ne répond pas ({e}).")))?;
-    let v: Value = serde_json::from_slice(&reponse).unwrap_or_default();
-    let pourquoi = v["error"].as_str().unwrap_or_default();
-    match code {
-        200 => Ok(v),
-        403 => Err(Erreur::interdit("Seul le propriétaire de portier règle les accès : ton compte ne l'est pas.")),
-        400 => Err(Erreur::refus(if pourquoi.is_empty() { "portier refuse cet ordre.".to_string() } else { format!("portier refuse : {pourquoi}") })),
-        autre => Err(Erreur::panne(format!("portier répond {autre} à {chemin}{}", if pourquoi.is_empty() { String::new() } else { format!(" : {pourquoi}") }))),
-    }
+/// Les noms d'hôte du rapport, partout où il range une adresse. Une route sans nom d'hôte n'a rien à régler.
+fn hotes(rapport: &Value) -> BTreeSet<&str> {
+    let liste = |v: &'static str| rapport[v].as_array().into_iter().flatten();
+    let rangees = liste("apps").chain(liste("hors_racine")).flat_map(|a| a["adresses"].as_array().into_iter().flatten());
+    rangees.chain(liste("routes_orphelines")).filter_map(|a| a["hote"].as_str()).filter(|h| hote_valide(h)).collect()
 }
 
-/// Un ordre : venu de la page, au nom de la personne connectée.
-async fn ordonner(r: &Reglages, entetes: &HeaderMap, chemin: &str, mut corps: Value) -> Resultat<Value> {
-    if !meme_origine(r, entetes) {
-        return Err(Erreur::interdit("Cet ordre ne vient pas de la page d'infra."));
-    }
-    let Some(session) = connecte(r, entetes).await else {
-        return Err(Erreur::interdit("Les accès se règlent au nom d'une personne connectée par portier : personne ne l'est ici."));
+/// La page de portier où se règlent les accès de chaque adresse du rapport, telle que portier la donne : infra ne
+/// la fabrique pas. `None` : portier n'a pas répondu.
+async fn pages_de_reglage(r: &Reglages, rapport: &Value) -> Option<BTreeMap<String, String>> {
+    let p = r.portier.as_ref()?;
+    let corps = json!({ "hotes": hotes(rapport) });
+    let (code, reponse) = unix::requete(&p.socket, "POST", "/lire", Some(&corps), Duration::from_secs(5)).await.ok()?;
+    let v: Value = serde_json::from_slice(&reponse).ok().filter(|_| code == 200)?;
+    let page = |a: &Value| {
+        let adresse = a["reglages"].as_str().filter(|x| x.starts_with("https://"))?;
+        Some((a["hote"].as_str()?.to_string(), adresse.to_string()))
     };
-    corps["au_nom_de"] = Value::String(session.email);
-    appeler(r, chemin, corps).await
+    Some(v["apps"].as_array()?.iter().filter_map(page).collect())
 }
 
-// --- Les appels de la page ---------------------------------------------------------------------
+// --- L'appel de la page ------------------------------------------------------------------------
 
 async fn page(State(r): State<Etat>, entetes: HeaderMap) -> Json<Value> {
     let ((etat, raison, rapport), portail, session) = tokio::join!(lire_lookout(&r), portail(&r), connecte(&r, &entetes));
+    let proprietaire = session.as_ref().is_some_and(|s| s.proprietaire);
+    let reglages = match &rapport {
+        Some(rapport) if proprietaire => pages_de_reglage(&r, rapport).await,
+        _ => None,
+    };
     Json(json!({
         "infra": crate::VERSION,
         "lookout": { "etat": etat, "raison": raison },
         "rapport": rapport,
         "portier": portail.is_some(),
         "portail": portail.unwrap_or_default(),
-        "moi": session.as_ref().map(|s| s.email.clone()),
-        "peut_regler": session.is_some_and(|s| s.proprietaire),
+        "moi": session.map(|s| s.email),
+        "proprietaire": proprietaire,
+        "reglages": reglages,
     }))
-}
-
-#[derive(Deserialize)]
-struct Cible {
-    hote: String,
-}
-
-/// Le détail des accès d'une adresse. Les comptes invités sont des données personnelles : on ne les montre
-/// qu'à qui peut les régler.
-async fn acces(State(r): State<Etat>, entetes: HeaderMap, Query(q): Query<Cible>) -> Resultat<Json<Value>> {
-    if !connecte(&r, &entetes).await.is_some_and(|s| s.proprietaire) {
-        return Err(Erreur::interdit("Seul le propriétaire de portier voit et règle les accès."));
-    }
-    let v = appeler(&r, "/lire", json!({ "hotes": [hote(&q.hote)?] })).await?;
-    match v["apps"].as_array().and_then(|a| a.first()) {
-        Some(app) if app.is_object() => Ok(Json(app.clone())),
-        _ => Err(Erreur::panne("portier : réponse inattendue à /lire.")),
-    }
-}
-
-#[derive(Deserialize)]
-struct Reglage {
-    hote: String,
-    protegee: bool,
-}
-
-async fn proteger(State(r): State<Etat>, entetes: HeaderMap, Json(q): Json<Reglage>) -> Resultat<Json<Value>> {
-    let h = hote(&q.hote)?;
-    ordonner(&r, &entetes, "/apps/proteger", json!({ "hote": h, "protegee": q.protegee })).await?;
-    Ok(Json(json!({ "message": if q.protegee { format!("{h} est protégée : il faut être invité pour y entrer.") } else { format!("{h} est ouverte à tous.") } })))
-}
-
-#[derive(Deserialize)]
-struct Compte {
-    hote: String,
-    email: String,
-}
-
-fn email(e: &str) -> Resultat<String> {
-    let e = e.trim().to_lowercase();
-    let plausible = e.len() <= 254 && e.split_once('@').is_some_and(|(avant, apres)| !avant.is_empty() && apres.contains('.')) && e.chars().all(|c| c.is_ascii_graphic());
-    if plausible { Ok(e) } else { Err(Erreur::refus("Ce n'est pas une adresse e-mail.")) }
-}
-
-async fn ajouter(State(r): State<Etat>, entetes: HeaderMap, Json(q): Json<Compte>) -> Resultat<Json<Value>> {
-    let (h, e) = (hote(&q.hote)?, email(&q.email)?);
-    ordonner(&r, &entetes, "/acces/ajouter", json!({ "hote": h, "email": e })).await?;
-    Ok(Json(json!({ "message": format!("{e} peut entrer sur {h}.") })))
-}
-
-async fn retirer(State(r): State<Etat>, entetes: HeaderMap, Json(q): Json<Compte>) -> Resultat<Json<Value>> {
-    let (h, e) = (hote(&q.hote)?, email(&q.email)?);
-    ordonner(&r, &entetes, "/acces/retirer", json!({ "hote": h, "email": e })).await?;
-    Ok(Json(json!({ "message": format!("{e} ne peut plus entrer sur {h}.") })))
-}
-
-#[derive(Deserialize)]
-struct Invitation {
-    hote: String,
-    #[serde(default)]
-    note: String,
-}
-
-async fn inviter(State(r): State<Etat>, entetes: HeaderMap, Json(q): Json<Invitation>) -> Resultat<Json<Value>> {
-    let h = hote(&q.hote)?;
-    let note: String = q.note.trim().chars().take(80).collect();
-    let v = ordonner(&r, &entetes, "/invitations", json!({ "hote": h, "note": note })).await?;
-    let Some(lien) = v["lien"].as_str() else { return Err(Erreur::panne("portier : pas de lien dans la réponse à /invitations.")) };
-    Ok(Json(json!({ "message": format!("Lien d'invitation créé pour {h}. Il n'est montré que cette fois."), "lien": lien })))
-}
-
-#[derive(Deserialize)]
-struct Retrait {
-    hote: String,
-    id: String,
-}
-
-async fn retirer_invitation(State(r): State<Etat>, entetes: HeaderMap, Json(q): Json<Retrait>) -> Resultat<Json<Value>> {
-    let h = hote(&q.hote)?;
-    ordonner(&r, &entetes, "/invitations/retirer", json!({ "hote": h, "id": q.id })).await?;
-    Ok(Json(json!({ "message": "Invitation retirée." })))
 }
